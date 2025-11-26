@@ -1,0 +1,640 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>区域猎人</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script
+      defer
+      src="https://cdn.jsdelivr.net/npm/alpinejs@3.13.3/dist/cdn.min.js"
+    ></script>
+    <link
+      rel="stylesheet"
+      href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&display=swap"
+      rel="stylesheet"
+    />
+
+    <style>
+      body {
+        font-family: "JetBrains Mono", monospace;
+      }
+      ::-webkit-scrollbar {
+        width: 4px;
+      }
+      ::-webkit-scrollbar-track {
+        background: #000;
+      }
+      ::-webkit-scrollbar-thumb {
+        background: #1f2937;
+        border-radius: 2px;
+      }
+      ::-webkit-scrollbar-thumb:hover {
+        background: #374151;
+      }
+
+      .neon-border:focus-within {
+        border-color: #60a5fa;
+        box-shadow: 0 0 15px rgba(59, 130, 246, 0.5);
+      }
+
+      #map {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: 0;
+        right: 0;
+        z-index: 0;
+        background: #050505;
+      }
+      .ui-layer {
+        position: relative;
+        z-index: 10;
+        pointer-events: none;
+      }
+      .interactive {
+        pointer-events: auto;
+      }
+
+      .glass-panel {
+        background: rgba(5, 5, 10, 0.9);
+        backdrop-filter: blur(12px);
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        box-shadow: 0 4px 30px rgba(0, 0, 0, 0.5);
+      }
+
+      .list-item-hover:hover {
+        background: linear-gradient(
+          90deg,
+          rgba(59, 130, 246, 0.15) 0%,
+          transparent 100%
+        );
+        border-left-color: #60a5fa;
+      }
+
+      /* 选中项的高亮动画 */
+      @keyframes flash-highlight {
+        0% {
+          background-color: rgba(59, 130, 246, 0.5);
+        }
+        100% {
+          background-color: transparent;
+        }
+      }
+      .flash-active {
+        animation: flash-highlight 1s ease-out;
+      }
+    </style>
+  </head>
+  <body
+    class="bg-black text-gray-200 h-screen w-screen overflow-hidden"
+    x-data="mapApp()"
+    x-init="initMap()"
+  >
+    <div id="map"></div>
+
+    <!-- UI 层 -->
+    <div class="ui-layer h-full w-full flex justify-between p-4">
+      <!-- 左侧：数据库列表 -->
+      <div class="interactive w-64 flex flex-col gap-4 h-full pb-8">
+        <div class="glass-panel p-3 rounded-lg border-l-4 border-purple-600">
+          <h1 class="text-xl font-bold text-white tracking-wider">区域猎人</h1>
+          <div class="text-[10px] text-gray-500 mt-1">
+            SYSTEM ONLINE // v2.2
+          </div>
+        </div>
+
+        <div
+          class="glass-panel flex-1 rounded-lg overflow-hidden flex flex-col"
+        >
+          <div
+            class="p-3 border-b border-gray-800 flex justify-between items-center"
+          >
+            <span class="text-xs font-bold text-gray-400 tracking-wider"
+              >DATABASE_STREAM</span
+            >
+            <button
+              @click="loadAreaList()"
+              class="text-[10px] text-purple-400 hover:text-white transition-colors"
+            >
+              [REFRESH]
+            </button>
+          </div>
+          <div class="overflow-y-auto flex-1">
+            <template x-for="(area, idx) in areaList" :key="idx">
+              <div
+                @click="toggleArea(area)"
+                class="list-item-hover p-3 border-b border-gray-800/50 cursor-pointer border-l-2 border-transparent transition-all"
+              >
+                <div class="flex justify-between items-center mb-1">
+                  <span
+                    class="text-sm font-bold text-gray-300 truncate w-32"
+                    x-text="area.properties.name"
+                  ></span>
+                  <span
+                    class="h-1.5 w-1.5 rounded-full shadow-[0_0_5px]"
+                    :style="'background-color:' + area.properties.ui_color + '; box-shadow-color:' + area.properties.ui_color"
+                  ></span>
+                </div>
+                <div class="text-[10px] text-gray-600 font-mono">
+                  ID: <span x-text="area.properties.code"></span>
+                </div>
+              </div>
+            </template>
+            <div
+              x-show="areaList.length === 0"
+              class="p-8 text-center text-xs text-gray-600 animate-pulse"
+            >
+              CONNECTING TO DB...
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 中间与右侧 -->
+      <div class="flex-1 flex flex-col justify-between ml-4 h-full pb-8">
+        <!-- 顶部搜索 -->
+        <div class="interactive w-full max-w-lg mx-auto relative z-50">
+          <div class="flex gap-2">
+            <!-- 1. 外层容器：增加 border-blue-500/50 和 transition -->
+            <div
+              class="flex-1 glass-panel rounded-lg flex items-center transition-all duration-300 border border-white/10 focus-within:border-blue-400 focus-within:shadow-[0_0_20px_rgba(59,130,246,0.4)]"
+            >
+              <span class="pl-3 text-blue-500">
+                <svg
+                  class="h-5 w-5"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                >
+                  <path
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    stroke-width="2"
+                    d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"
+                  />
+                </svg>
+              </span>
+
+              <!-- 2. Input 标签：核心修改是增加了 focus:outline-none -->
+              <input
+                type="text"
+                x-model="searchQuery"
+                @input.debounce.300ms="performSearch()"
+                placeholder="输入名称 / Code / 经,纬度..."
+                class="w-full bg-transparent border-none focus:ring-0 focus:outline-none text-gray-100 px-3 py-2 placeholder-gray-500 text-sm h-full"
+              />
+
+              <button
+                x-show="searchQuery"
+                @click="clearSearch()"
+                class="pr-3 text-gray-500 hover:text-white transition-colors"
+              >
+                ×
+              </button>
+            </div>
+
+            <!-- 右边的 RND 按钮保持不变 -->
+            <button
+              @click="randomRoam()"
+              class="interactive glass-panel px-4 rounded-lg text-yellow-500 hover:text-white hover:bg-yellow-600/20 transition-all flex items-center gap-2 group border border-yellow-500/30"
+              title="随机漫游"
+            >
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                class="h-5 w-5 group-hover:animate-spin"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+              >
+                <path
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  stroke-width="2"
+                  d="M14.828 14.828a4 4 0 01-5.656 0M9 10h.01M15 10h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
+                />
+              </svg>
+              <span class="text-sm font-bold">RND</span>
+            </button>
+          </div>
+
+          <!-- 搜索结果下拉 -->
+          <div
+            x-show="searchResults.length > 0"
+            class="absolute w-full mt-2 glass-panel rounded-lg max-h-80 overflow-y-auto shadow-2xl border border-gray-700"
+          >
+            <template x-for="(item, idx) in searchResults" :key="idx">
+              <div
+                @click="toggleArea(item)"
+                class="p-3 border-b border-gray-800 hover:bg-blue-900/30 cursor-pointer flex justify-between items-center group"
+              >
+                <div>
+                  <div
+                    x-text="item.properties.name"
+                    class="text-gray-200 text-sm font-bold group-hover:text-white"
+                  ></div>
+                  <div class="text-gray-600 text-[10px] font-mono mt-0.5">
+                    CODE: <span x-text="item.properties.code"></span>
+                  </div>
+                </div>
+                <div
+                  class="h-2 w-2 rounded-full"
+                  :style="'background-color:' + item.properties.ui_color"
+                ></div>
+              </div>
+            </template>
+          </div>
+        </div>
+
+        <!-- 底部区域 -->
+        <div class="flex justify-between items-end">
+          <!-- 历史记录 -->
+          <div class="interactive flex flex-wrap gap-2 max-w-md">
+            <template x-for="(h, idx) in history" :key="idx">
+              <button
+                @click="searchQuery = h.keyword; performSearch()"
+                class="px-2 py-1 text-[10px] glass-panel rounded text-gray-400 hover:border-blue-500 hover:text-blue-400 transition-colors"
+              >
+                <span x-text="h.keyword"></span>
+              </button>
+            </template>
+          </div>
+
+          <!-- HUD 面板 -->
+          <div
+            class="interactive glass-panel w-80 rounded-lg border-r-4 border-blue-500 flex flex-col"
+            x-show="selectedFeatures.length > 0"
+          >
+            <div
+              class="p-3 border-b border-gray-800 flex justify-between items-center bg-black/20"
+            >
+              <div class="flex items-center gap-2">
+                <span
+                  class="h-2 w-2 bg-blue-500 rounded-full animate-pulse"
+                ></span>
+                <span class="text-xs text-blue-400 font-bold tracking-widest"
+                  >TARGET_LOCKED</span
+                >
+              </div>
+
+              <!-- 右侧按钮组 -->
+              <div class="flex gap-2">
+                <!-- === 新增：专注模式开关 === -->
+                <button
+                  @click="focusMode = !focusMode"
+                  class="flex items-center gap-1 px-2 py-0.5 rounded border transition-all"
+                  :class="focusMode ? 'bg-yellow-500/20 border-yellow-500 text-yellow-400' : 'bg-transparent border-gray-700 text-gray-600 hover:text-gray-400'"
+                  title="专注模式 (只显示当前)"
+                >
+                  <!-- 眼睛图标 -->
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    class="h-3 w-3"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    stroke="currentColor"
+                  >
+                    <path
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      stroke-width="2"
+                      d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
+                    />
+                    <path
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      stroke-width="2"
+                      d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"
+                    />
+                  </svg>
+                  <span
+                    class="text-[9px] font-bold"
+                    x-text="focusMode ? 'FOCUS: ON' : 'FOCUS'"
+                  ></span>
+                </button>
+
+                <!-- 原有的清除按钮 -->
+                <button
+                  @click="clearAllFeatures()"
+                  class="text-[10px] text-gray-500 hover:text-red-400 transition-colors border border-transparent px-1"
+                >
+                  [CLEAR]
+                </button>
+              </div>
+            </div>
+            <!-- HUD 列表：增加了 ID 绑定 -->
+            <div
+              class="overflow-y-auto max-h-64 p-2 space-y-2 scroll-smooth"
+              id="hud-list-container"
+            >
+              <template
+                x-for="(feat, index) in selectedFeatures"
+                :key="feat.properties.code"
+              >
+                <div
+                  :id="'hud-item-' + feat.properties.code"
+                  @click="activeCode = feat.properties.code; zoomToCode(feat.properties.code)"
+                  class="relative pl-3 pr-2 py-2 rounded border transition-all cursor-pointer group"
+                  :class="activeCode === feat.properties.code ? 'bg-blue-900/40 border-blue-500 shadow-[0_0_10px_rgba(59,130,246,0.3)]' : 'bg-white/5 border-transparent hover:border-white/20'"
+                >
+                  <!-- 左侧色条 (不变) -->
+                  <div
+                    class="absolute left-0 top-0 bottom-0 w-1 rounded-l"
+                    :style="'background-color:' + (feat.properties.ui_color || '#3b82f6')"
+                  ></div>
+
+                  <!-- 第一行：名称和删除 (不变) -->
+                  <div class="flex justify-between items-start">
+                    <span
+                      class="font-bold text-gray-100 text-sm truncate w-40"
+                      x-text="feat.properties.name"
+                    ></span>
+                    <button
+                      @click.stop="removeFeature(feat)"
+                      class="text-gray-600 hover:text-red-400 transition-colors px-1"
+                    >
+                      ×
+                    </button>
+                  </div>
+
+                  <!-- 第二行：Code (不变) -->
+                  <div class="flex justify-between mt-1 text-[10px] font-mono">
+                    <div class="text-gray-500">
+                      CODE:
+                      <span
+                        :class="activeCode === feat.properties.code ? 'text-white' : 'text-gray-400'"
+                        x-text="feat.properties.code"
+                      ></span>
+                    </div>
+                    <div
+                      class="text-blue-400/50"
+                      x-show="activeCode === feat.properties.code"
+                    >
+                      [ACTIVE]
+                    </div>
+                  </div>
+
+                  <!-- === 新增：第三行 BBOX 显示 === -->
+                  <div class="mt-2 pt-1 border-t border-white/5">
+                    <div
+                      class="text-[9px] text-gray-600 font-mono mb-0.5 tracking-wider"
+                    >
+                      BOUNDS (SW ↗ NE):
+                    </div>
+                    <div
+                      class="text-[10px] font-mono text-yellow-500/80 tracking-tight"
+                      x-text="feat.properties.bbox_text"
+                    ></div>
+                  </div>
+                </div>
+              </template>
+
+              <!-- 空状态提示 -->
+              <div
+                x-show="selectedFeatures.length === 0"
+                class="text-center text-gray-600 text-xs py-4"
+              >
+                WAITING FOR TARGET...
+              </div>
+            </div>
+
+            <div
+              class="p-1 bg-black/40 text-[9px] text-gray-700 text-right font-mono"
+            >
+              DATA SOURCE: POSTGRESQL
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      function mapApp() {
+        return {
+          map: null,
+          layerGroup: null,
+          activeCode: null,
+          focusMode: false,
+          searchQuery: "",
+          searchResults: [],
+          history: [],
+          selectedFeatures: [],
+          areaList: [],
+
+          async initMap() {
+            this.map = L.map("map", {
+              zoomControl: false,
+              attributionControl: false,
+            }).setView([32.0, 110.0], 6);
+            L.tileLayer(
+              "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",
+              {
+                maxZoom: 19,
+                subdomains: "abcd",
+              }
+            ).addTo(this.map);
+            this.layerGroup = L.featureGroup().addTo(this.map);
+
+            this.$watch("activeCode", () => this.updateLayerVisibility());
+            this.$watch("focusMode", () => this.updateLayerVisibility());
+
+            await this.loadHistory();
+            await this.loadAreaList();
+          },
+
+          updateLayerVisibility() {
+            this.layerGroup.eachLayer((layer) => {
+              // 如果没有开启专注模式，或者当前图层就是由 ActiveCode 对应的，则显示
+              const isVisible =
+                !this.focusMode || layer.customId === this.activeCode;
+
+              layer.setStyle({
+                opacity: isVisible ? 1 : 0, // 线条透明度
+                fillOpacity: isVisible ? 0.2 : 0, // 填充透明度
+                interactive: isVisible, // 隐藏时禁止点击，防止误触“幽灵”图层
+              });
+            });
+          },
+
+          async loadAreaList() {
+            try {
+              const res = await fetch("/api/list");
+              this.areaList = (await res.json()).results;
+            } catch (e) {
+              console.error("Load list error", e);
+            }
+          },
+
+          async randomRoam() {
+            try {
+              const res = await fetch("/api/random");
+              if (res.ok) this.toggleArea(await res.json());
+            } catch (e) {
+              alert("扫描失败");
+            }
+          },
+
+          async performSearch() {
+            if (!this.searchQuery.trim()) {
+              this.searchResults = [];
+              return;
+            }
+            try {
+              const res = await fetch(
+                `/api/search?q=${encodeURIComponent(this.searchQuery)}`
+              );
+              this.searchResults = (await res.json()).results;
+              await this.loadHistory();
+            } catch (e) {}
+          },
+
+          toggleArea(item) {
+            // 1. 预先计算 BBOX (在创建 cleanItem 之前)
+            let bboxInfo = "计算中...";
+            try {
+              // 创建一个临时层来计算边界，非常快
+              const tempLayer = L.geoJSON(item.geometry);
+              const b = tempLayer.getBounds();
+              // 格式化：[经度, 纬度] -> [经度, 纬度] (保留3位小数)
+              const sw = `[${b.getWest().toFixed(3)}, ${b
+                .getSouth()
+                .toFixed(3)}]`;
+              const ne = `[${b.getEast().toFixed(3)}, ${b
+                .getNorth()
+                .toFixed(3)}]`;
+              bboxInfo = `${sw} ↗ ${ne}`;
+            } catch (e) {
+              bboxInfo = "范围未知";
+            }
+
+            // 2. 深度清洗数据 + 注入 BBOX
+            const cleanItem = {
+              type: "Feature",
+              properties: {
+                code: String(
+                  item.properties.code ||
+                    "RND_" + Math.floor(Math.random() * 1000)
+                ),
+                name: String(item.properties.name || "未知区域"),
+                ui_color: item.properties.ui_color || "#3b82f6",
+                bbox_text: bboxInfo, // <--- 注入计算好的范围字符串
+              },
+              geometry: item.geometry,
+            };
+            const code = cleanItem.properties.code;
+
+            // 设置高亮状态
+            this.activeCode = code;
+
+            // 3. 检查重复
+            const exists = this.selectedFeatures.some(
+              (f) => f.properties.code === code
+            );
+
+            if (!exists) {
+              // 添加到数组
+              this.selectedFeatures.push(cleanItem);
+
+              // 添加地图图层
+              const layer = L.geoJSON(cleanItem.geometry, {
+                style: {
+                  color: cleanItem.properties.ui_color,
+                  weight: 2,
+                  opacity: 1,
+                  fillColor: cleanItem.properties.ui_color,
+                  fillOpacity: 0.2,
+                },
+              });
+              layer.customId = code;
+              layer.on("click", (e) => {
+                // 1. 阻止地图底层的点击事件（防止误触地图其他功能）
+                L.DomEvent.stop(e);
+
+                // 2. 更新当前的 Active Code
+                // 这会自动触发 $watch，更新地图高亮状态
+                this.activeCode = code;
+
+                this.zoomToLayer(layer);
+                // 3. 让列表滚动到对应的条目
+                this.$nextTick(() => {
+                  const el = document.getElementById("hud-item-" + code);
+                  if (el) {
+                    el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                    // 可选：给卡片加个闪烁动画强调一下
+                    el.classList.add("flash-active");
+                    setTimeout(() => el.classList.remove("flash-active"), 1000);
+                  }
+                });
+              });
+              this.layerGroup.addLayer(layer);
+              this.zoomToLayer(layer);
+            } else {
+              this.zoomToCode(code);
+            }
+
+            // 滚动逻辑
+            this.$nextTick(() => {
+              const el = document.getElementById("hud-item-" + code);
+              if (el) {
+                el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+              }
+            });
+
+            this.searchResults = [];
+          },
+          scrollToHudItem(code) {
+            // 使用 querySelector 查找 data-code 属性，这样更安全
+            const element = document.querySelector(`[data-code="${code}"]`);
+            if (element) {
+              element.scrollIntoView({ behavior: "smooth", block: "center" });
+              element.classList.add("flash-active");
+              setTimeout(() => element.classList.remove("flash-active"), 1000);
+            }
+          },
+
+          zoomToCode(code) {
+            this.layerGroup.eachLayer((layer) => {
+              if (layer.customId === code) this.zoomToLayer(layer);
+            });
+          },
+
+          zoomToLayer(layer) {
+            this.map.flyToBounds(layer.getBounds(), {
+              padding: [100, 100],
+              duration: 1.5,
+              easeLinearity: 0.25,
+            });
+          },
+
+          removeFeature(feat) {
+            const code = feat.properties.code;
+            this.selectedFeatures = this.selectedFeatures.filter(
+              (f) => f.properties.code !== code
+            );
+            this.layerGroup.eachLayer((l) => {
+              if (l.customId === code) this.layerGroup.removeLayer(l);
+            });
+          },
+
+          clearAllFeatures() {
+            this.selectedFeatures = [];
+            this.layerGroup.clearLayers();
+          },
+          clearSearch() {
+            this.searchQuery = "";
+            this.searchResults = [];
+          },
+          async loadHistory() {
+            try {
+              this.history = await (await fetch("/api/history")).json();
+            } catch (e) {}
+          },
+        };
+      }
+    </script>
+  </body>
+</html>

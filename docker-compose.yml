@@ -1,0 +1,17 @@
+services:
+  maphunter:
+    container_name: maphunter_app
+    build: .
+    ports:
+      - "8124:80"
+    volumes:
+      # 挂载代码目录，方便开发时热重载 (Hot Reload)
+      - ./app:/app/app
+      # 挂载数据目录，持久化保存历史记录
+      - ./data:/app/data
+    env_file:
+      - .env
+    restart: always
+    # 确保容器内能访问宿主机网络 (连接局域网数据库)
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
